@@ -1,0 +1,63 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+# A new push cancels the older build of the same branch instead of queuing duplicates.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip and locate project
+        run: |
+          for z in *.zip; do [ -f "$z" ] && unzip -q -o "$z" -d project; done || true
+          F=$(find . -name settings.gradle -not -path "./.git/*" | head -n 1)
+          if [ -z "$F" ]; then
+            echo "settings.gradle не найден. Содержимое репозитория:"
+            find . -not -path "./.git/*" | head -n 60
+            exit 1
+          fi
+          D=$(dirname "$F")
+          echo "Проект найден в: $D"
+          echo "PROJECT_DIR=$D" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Accept Android licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MailGen-build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Rename APK
+        run: cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" MailGen-5.2.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MailGen-5.2-APK
+          path: MailGen-5.2.apk
